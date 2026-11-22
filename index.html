@@ -1,1 +1,105 @@
-<script src="./titan-medical-patch.js"></script>
+// Напоминания о тренировках хоккейной школы «Титан».
+// Входные дата и время занятия указываются по Сургуту.
+
+const REMINDER_HOURS = new Map([
+  ["Родитель", 3],
+  ["Тренер", 2],
+]);
+
+// Экранирование текста по правилам календарных файлов iCalendar.
+function calendarText(value) {
+  return String(value ?? "")
+    .replace(/\\/g, "\\\\")
+    .replace(/\r\n|\r|\n/g, "\\n")
+    .replace(/;/g, "\\;")
+    .replace(/,/g, "\\,");
+}
+
+// Формат календарной даты в UTC, например 20261123T130000Z.
+function calendarDate(date) {
+  return date.toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\.\d{3}/, "");
+}
+
+// В iCalendar длинные строки переносятся после 75 байт.
+// Русские буквы могут занимать несколько байт.
+function foldCalendarLine(line) {
+  const encoder = new TextEncoder();
+  let output = "";
+  let bytes = 0;
+
+  for (const character of line) {
+    const length = encoder.encode(character).length;
+
+    if (bytes + length > 75) {
+      output += "\r\n ";
+      bytes = 1;
+    }
+
+    output += character;
+    bytes += length;
+  }
+
+  return output;
+}
+
+// Создаёт содержимое файла .ics из карточки занятия «Титана».
+export function trainingReminder(lesson, role) {
+  const hours = REMINDER_HOURS.get(role);
+
+  if (!hours) {
+    throw new Error("Напоминание доступно родителю и тренеру.");
+  }
+
+  const { date, time, title, place } = lesson.data;
+
+  // Явный часовой пояс нужен, даже если телефон сейчас в другом городе.
+  const start = new Date(`${date}T${time}:00+05:00`);
+
+  if (!lesson.id || !title || Number.isNaN(start.getTime())) {
+    throw new Error("Проверьте название, дату и время занятия.");
+  }
+
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Titan Hockey School//Training Calendar//RU",
+    "BEGIN:VEVENT",
+    `UID:${calendarText(lesson.id)}-${hours}@titan-school`,
+    `DTSTAMP:${calendarDate(new Date())}`,
+    `DTSTART:${calendarDate(start)}`,
+    `SUMMARY:${calendarText(title)}`,
+    `LOCATION:${calendarText(place)}`,
+    "BEGIN:VALARM",
+    "ACTION:DISPLAY",
+    `TRIGGER:-PT${hours}H`,
+    `DESCRIPTION:${calendarText(title)}`,
+    "END:VALARM",
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ];
+
+  return lines.map(foldCalendarLine).join("\r\n") + "\r\n";
+}
+
+// Вызывается при нажатии кнопки «В календарь».
+export function downloadTrainingReminder(lesson, role) {
+  const contents = trainingReminder(lesson, role);
+  const file = new Blob([contents], {
+    type: "text/calendar;charset=utf-8",
+  });
+
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+
+  link.href = url;
+  link.download = `titan-${lesson.data.date}-${lesson.data.time.replace(":", "-")}.ics`;
+
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+
+  // Даём браузеру время получить файл перед освобождением ссылки.
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
